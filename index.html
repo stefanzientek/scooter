@@ -4,10 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Scooter-Fahrtenbuch</title>
-<meta name="claude:search" content="Ein Fahrtenbuch für E-Scooter als klickbarer App-Prototyp. Man trägt Fahrten mit Kilometern und Akkuverbrauch ein, sieht die geschätzte Reichweite, Monatsstatistik, längste Tour und wann die nächste Wartung fällig ist. Mit einem Tourencheck, ob eine Strecke mit dem aktuellen Akku zu schaffen ist. Kräftiges Blau mit Korallen-Akzent, groß gesetzte Zahlen.">
+<meta name="claude:search" content="Ein Fahrtenbuch für E-Scooter als klickbarer App-Prototyp. Man trägt Fahrten mit Kilometern und Akkuverbrauch ein, sieht die geschätzte Reichweite, Monatsstatistik, Routenkarte, längste Tour und wann die nächste Wartung fällig ist. Mit einem Tourencheck, ob eine Strecke mit dem aktuellen Akku zu schaffen ist. Kräftiges Blau mit Korallen-Akzent, groß gesetzte Zahlen.">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#1f4bff">
 <link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
@@ -84,6 +85,17 @@ label{font-size:14px;color:var(--mut);display:grid;gap:4px}
  <div><small id="gstat">Fahrt aufzeichnen mit GPS</small><span class="big" id="gkm">0,0 km</span><small id="gzeit"></small></div>
  <button id="gbtn" type="button">Fahrt starten</button>
 </section>
+<style>
+.mapbox{background:var(--card);border-radius:18px;padding:18px;margin:16px auto 0;display:none}
+.mapbox.on{display:block}
+#map{height:320px;border-radius:12px;margin-top:8px;z-index:0}
+.trip.route{cursor:pointer}
+.trip .rt{color:var(--blue);font-size:13px;font-weight:600}
+</style>
+<section class="wrap mapbox" id="mapbox">
+ <h2 id="maptitel">Deine Route</h2>
+ <div id="map"></div>
+</section>
 <section class="wrap stats" id="stats"></section>
 
 <style>
@@ -133,8 +145,10 @@ label{font-size:14px;color:var(--mut);display:grid;gap:4px}
  <h2>Letzte Fahrten</h2>
  <div id="liste"></div>
  <p class="note" id="hinweis"></p>
+ <p class="note">App-Version 3</p>
 </section>
 
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 {
 const K='scooter-fahrten-v1',KW='scooter-wartung-v1',INT=500;
@@ -152,7 +166,7 @@ let trips,sample=false,wart;
 try{trips=JSON.parse(localStorage.getItem(K))}catch(e){}
 if(!Array.isArray(trips)){trips=muster;sample=true}
 try{wart=+localStorage.getItem(KW)||0}catch(e){wart=0}
-const save=()=>{try{localStorage.setItem(K,JSON.stringify(trips));localStorage.setItem(KW,wart)}catch(e){}};
+const save=()=>{try{localStorage.setItem(K,JSON.stringify(trips));localStorage.setItem(KW,wart)}catch(e){try{trips.forEach(t=>{if(t.r&&t.r.length>300)t.r=t.r.filter((p,i)=>i%2==0)});localStorage.setItem(K,JSON.stringify(trips))}catch(e2){}}};
 const fmt=(n,d=1)=>n.toLocaleString('de-DE',{maximumFractionDigits:d,minimumFractionDigits:0});
 const kmPro=()=>{let km=0,p=0;trips.forEach(t=>{if(t.von>t.bis){km+=t.km;p+=t.von-t.bis}});return p?km/p:0.4};
 function draw(){
@@ -174,7 +188,7 @@ function draw(){
   <div>${offen>0?`Noch <b>${fmt(offen,0)} km</b> bis zum nächsten Check (Reifendruck, Bremsen, Schrauben).`:`<b style="color:var(--acc)">Check fällig!</b> Reifendruck, Bremsen und Schrauben prüfen.`}</div>`;
  $('liste').innerHTML=trips.length?trips.slice().sort((x,y)=>y.d.localeCompare(x.d)).map(t=>{
   const i=trips.indexOf(t),[y,mo,da]=t.d.split('-');
-  return `<div class="trip"><div>${esc(t.ziel||'Fahrt')}<small>${da}.${mo}.${y} · Akku ${t.von} → ${t.bis} %</small></div><b>${fmt(t.km)} km</b><button class="del" data-i="${i}" aria-label="Fahrt löschen">✕</button></div>`}).join(''):'<p>Noch keine Fahrten.</p>';
+  return `<div class="trip${t.r?' route':''}" data-i="${i}"><div>${esc(t.ziel||'Fahrt')}<small>${da}.${mo}.${y} · Akku ${t.von} → ${t.bis} %</small>${t.r?'<span class="rt">Route ansehen</span>':''}</div><b>${fmt(t.km)} km</b><button class="del" data-i="${i}" aria-label="Fahrt löschen">✕</button></div>`}).join(''):'<p>Noch keine Fahrten.</p>';
  $('hinweis').textContent=sample?'Das sind Beispielfahrten. Sobald du deine erste eigene Fahrt speicherst, verschwinden sie.':'';
 }
 $('akku').addEventListener('input',draw);
@@ -183,10 +197,10 @@ $('neu').addEventListener('submit',e=>{
  const km=parseFloat($('fkm').value.replace(',','.')),von=+$('fvon').value,bis=+$('fbis').value;
  if(!(km>0))return;
  if(sample){trips=[];sample=false}
- trips.push({d:today(),km,von,bis,ziel:$('fziel').value.trim()});
+ const t={d:today(),km,von,bis,ziel:$('fziel').value.trim()};if(route.length>1)t.r=route;route=[];trips.push(t);
  $('akku').value=bis;save();e.target.reset();draw();
 });
-$('liste').addEventListener('click',e=>{const b=e.target.closest('.del');if(!b)return;if(sample){trips=[];sample=false}else trips.splice(+b.dataset.i,1);save();draw()});
+$('liste').addEventListener('click',e=>{const b=e.target.closest('.del');if(!b){const tr=e.target.closest('.trip.route');if(tr){const t=trips[+tr.dataset.i];zeige(t.r,t.ziel||'Deine Route');}return}if(sample){trips=[];sample=false}else trips.splice(+b.dataset.i,1);save();draw()});
 $('check').addEventListener('click',()=>{
  const km=parseFloat(($('tkm').value||'').replace(',','.')),r=$('tres');
  if(!(km>0)){r.className='res';return}
@@ -195,7 +209,16 @@ $('check').addEventListener('click',()=>{
  r.textContent=puffer>=3?`Passt! Du kommst mit etwa ${fmt(puffer,0)} km Reserve an.`:puffer>=0?`Knapp. Nur etwa ${fmt(puffer,0)} km Reserve, plan lieber einen Ladestopp ein.`:`Reicht nicht. Dir fehlen etwa ${fmt(-puffer,0)} km, unterwegs nachladen.`;
 });
 $('wdone').addEventListener('click',()=>{wart=trips.reduce((s,t)=>s+t.km,0);save();draw()});
-let wid=null,last=null,dist=0,t0=0,von0=0,lock=null,tick=null;
+let wid=null,last=null,dist=0,t0=0,von0=0,lock=null,tick=null,route=[],map=null,line=null;
+function karte(){if(!window.L)return null;if(!map){map=L.map('map',{zoomControl:true});L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(map)}return map}
+let grp=null,hier=null;
+function zeige(pts,titel){$('mapbox').classList.add('on');$('maptitel').textContent=titel;const m=karte();if(!m){$('maptitel').textContent='Karte braucht Internet';return}
+ setTimeout(()=>{m.invalidateSize();if(grp)grp.remove();grp=L.layerGroup().addTo(m);line=L.polyline(pts,{color:'#ff5a3c',weight:5}).addTo(grp);
+ if(pts.length){L.circleMarker(pts[0],{radius:7,color:'#1f4bff',fillOpacity:1}).addTo(grp);L.circleMarker(pts[pts.length-1],{radius:7,color:'#16a34a',fillOpacity:1}).addTo(grp);pts.length>1?m.fitBounds(line.getBounds(),{padding:[20,20]}):m.setView(pts[0],17)}
+ else if(!hier)m.setView([51.2,10.4],6);
+ if(wid===null)$('mapbox').scrollIntoView({behavior:'smooth'})},50)}
+function zeigeHier(c){const m=karte();if(!m)return;const p=[c.latitude,c.longitude];
+ if(!hier){hier=L.circleMarker(p,{radius:9,color:'#fff',weight:3,fillColor:'#1f4bff',fillOpacity:1}).addTo(m);if(route.length<2)m.setView(p,17)}else hier.setLatLng(p)}
 const hav=(a,b)=>{const R=6371,r=x=>x*Math.PI/180,dl=r(b.latitude-a.latitude),dn=r(b.longitude-a.longitude),h=Math.sin(dl/2)**2+Math.cos(r(a.latitude))*Math.cos(r(b.latitude))*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(h))};
 const showLive=()=>{$('gkm').textContent=fmt(dist,1)+' km';const m=Math.floor((Date.now()-t0)/60000);$('gzeit').textContent=m+' Min. unterwegs'};
 async function wake(){try{lock=await navigator.wakeLock?.request('screen')}catch(e){}}
@@ -203,12 +226,13 @@ document.addEventListener('visibilitychange',()=>{if(wid!==null&&document.visibi
 $('gbtn').addEventListener('click',()=>{
  if(wid===null){
   if(!navigator.geolocation){$('gstat').textContent='GPS wird hier nicht unterstützt.';return}
-  dist=0;last=null;t0=Date.now();von0=+$('akku').value;
-  $('gstat').textContent='Suche GPS-Signal …';
+  dist=0;last=null;route=[];t0=Date.now();von0=+$('akku').value;
+  $('gstat').textContent='Suche GPS-Signal …';if(hier){hier.remove();hier=null}zeige([],'Live-Route');
   wid=navigator.geolocation.watchPosition(p=>{
-   const c=p.coords;if(c.accuracy>35){$('gstat').textContent='GPS noch ungenau ('+Math.round(c.accuracy)+' m) …';return}
+   const c=p.coords;zeigeHier(c);if(c.accuracy>35){$('gstat').textContent='GPS noch ungenau ('+Math.round(c.accuracy)+' m) …';return}
    $('gstat').textContent='Aufzeichnung läuft · Bildschirm anlassen';
-   if(last){const d=hav(last,c);if(d>0.005&&d<0.5)dist+=d;if(d<0.5&&d>0.005||d>=0.5)last=c}else last=c;
+   let neu=false;if(last){const d=hav(last,c);if(d>0.005&&d<0.5)dist+=d;if(d>0.005){last=c;neu=true}}else{last=c;neu=true}
+   if(neu){route.push([+c.latitude.toFixed(5),+c.longitude.toFixed(5)]);if(route.length===1||route.length%3===0)zeige(route,'Live-Route')}
    showLive();
   },e=>{$('gstat').textContent=e.code===1?'Standort nicht erlaubt. Bitte in den Einstellungen freigeben.':'Kein GPS-Signal.'},{enableHighAccuracy:true,maximumAge:0,timeout:20000});
   tick=setInterval(showLive,15000);wake();
@@ -217,7 +241,7 @@ $('gbtn').addEventListener('click',()=>{
   navigator.geolocation.clearWatch(wid);wid=null;clearInterval(tick);try{lock?.release()}catch(e){}
   $('gbtn').textContent='Fahrt starten';$('gbtn').classList.remove('on');
   $('gstat').textContent='Fertig! Trag unten noch den Akku ein und speichere.';
-  $('fkm').value=dist.toFixed(1);$('fvon').value=von0;$('fbis').focus();
+  $('fkm').value=dist.toFixed(1);if(route.length>1)zeige(route,'Deine Route');$('fvon').value=von0;$('fbis').focus();
   $('neu').scrollIntoView({behavior:'smooth'});
  }
 });
