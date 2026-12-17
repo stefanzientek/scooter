@@ -83,7 +83,7 @@ label{font-size:14px;color:var(--mut);display:grid;gap:4px}
 </style>
 <section class="wrap live">
  <div><small id="gstat">Fahrt aufzeichnen mit GPS</small><span class="big" id="gkm">0,0 km</span><small id="gzeit"></small></div>
- <button id="gbtn" type="button">Fahrt starten</button>
+ <div style="display:grid;gap:8px"><button id="gbtn" type="button">Fahrt starten</button><button id="nahbtn" type="button" style="background:var(--line);color:var(--ink)">Ladestationen in der Nähe</button><button id="essnah" type="button" style="background:var(--line);color:var(--ink)">Essen in der Nähe</button><button id="sehnah" type="button" style="background:var(--line);color:var(--ink)">Sehenswertes in der Nähe</button></div>
 </section>
 <style>
 .mapbox{background:var(--card);border-radius:18px;padding:18px;margin:16px auto 0;display:none}
@@ -95,6 +95,12 @@ label{font-size:14px;color:var(--mut);display:grid;gap:4px}
 <section class="wrap mapbox" id="mapbox">
  <h2 id="maptitel">Deine Route</h2>
  <div id="map"></div>
+ <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">
+  <button id="ladebtn" type="button" style="background:var(--line);color:var(--ink)">Ladestationen hier</button>
+  <button id="essbtn" type="button" style="background:var(--line);color:var(--ink)">Restaurants &amp; Cafés hier</button>
+  <button id="sehbtn" type="button" style="background:var(--line);color:var(--ink)">Sehenswürdigkeiten hier</button>
+ </div>
+ <p class="note" id="ladeinfo">Grün = Ladestation für Fahrrad oder Scooter, Orange = Restaurant oder Café, Lila = Sehenswürdigkeit. Tipp auf einen Punkt für Infos.</p>
 </section>
 <section class="wrap stats" id="stats"></section>
 
@@ -145,7 +151,7 @@ label{font-size:14px;color:var(--mut);display:grid;gap:4px}
  <h2>Letzte Fahrten</h2>
  <div id="liste"></div>
  <p class="note" id="hinweis"></p>
- <p class="note">App-Version 3</p>
+ <p class="note">App-Version 6</p>
 </section>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
@@ -245,6 +251,62 @@ $('gbtn').addEventListener('click',()=>{
   $('neu').scrollIntoView({behavior:'smooth'});
  }
 });
+let ladeGrp=null;
+async function ladestationen(){const m=karte();if(!m)return;const info=$('ladeinfo');
+ if(m.getZoom()<11){info.textContent='Bitte etwas näher reinzoomen, dann suche ich Ladestationen.';return}
+ const b=m.getBounds(),bb=[b.getSouth(),b.getWest(),b.getNorth(),b.getEast()].map(x=>x.toFixed(4)).join(',');
+ info.textContent='Suche Ladestationen …';
+ const q=`[out:json][timeout:20];(nwr["amenity"="charging_station"]["bicycle"="yes"](${bb});nwr["amenity"="charging_station"]["scooter"="yes"](${bb});nwr["amenity"="charging_station"]["socket:schuko"](${bb});nwr["amenity"="charging_station"]["motorcar"="no"](${bb}););out center 200;`;
+ try{const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}});
+  const d=await r.json();if(ladeGrp)ladeGrp.remove();ladeGrp=L.layerGroup().addTo(m);
+  d.elements.forEach(e=>{const lat=e.lat??e.center?.lat,lon=e.lon??e.center?.lon;if(lat==null)return;const t=e.tags||{};
+   const txt=[t.name||t.operator||'Ladestation',t.opening_hours?'Geöffnet: '+t.opening_hours:'',t.fee==='no'?'kostenlos':t.fee==='yes'?'kostenpflichtig':'',t['socket:schuko']?'normale Steckdose':''].filter(Boolean).map(esc).join('<br>');
+   L.circleMarker([lat,lon],{radius:8,color:'#fff',weight:2,fillColor:'#16a34a',fillOpacity:1}).bindPopup(txt).addTo(ladeGrp)});
+  info.textContent=d.elements.length?d.elements.length+' Ladestationen gefunden. Tipp drauf für Infos.':'Hier ist keine Ladestation eingetragen. Zoom raus und such nochmal.';
+ }catch(e){info.textContent='Konnte gerade keine Ladestationen laden. Später nochmal versuchen.'}}
+$('ladebtn').addEventListener('click',ladestationen);
+$('nahbtn').addEventListener('click',()=>{zeige([],'Ladestationen in der Nähe');$('ladeinfo').textContent='Suche deinen Standort …';
+ navigator.geolocation?.getCurrentPosition(p=>{zeigeHier(p.coords);karte()?.setView([p.coords.latitude,p.coords.longitude],14);setTimeout(ladestationen,300)},
+ ()=>{$('ladeinfo').textContent='Standort nicht gefunden. Schieb die Karte selbst hin und tipp auf „Ladestationen hier“.'},{enableHighAccuracy:false,timeout:15000,maximumAge:60000})});
+let essGrp=null;
+const kueche={italian:'italienisch',german:'deutsch',regional:'regional',pizza:'Pizza',greek:'griechisch',turkish:'türkisch',asian:'asiatisch',chinese:'chinesisch',burger:'Burger',ice_cream:'Eis',coffee_shop:'Café',kebab:'Döner',indian:'indisch',vietnamese:'vietnamesisch',japanese:'japanisch',sushi:'Sushi',steak_house:'Steak',mexican:'mexikanisch',cake:'Kuchen'};
+const art={restaurant:'Restaurant',cafe:'Café',biergarten:'Biergarten',ice_cream:'Eisdiele'};
+async function essen(){const m=karte();if(!m)return;const info=$('ladeinfo');
+ if(m.getZoom()<13){info.textContent='Bitte etwas näher reinzoomen, dann suche ich Restaurants.';return}
+ const b=m.getBounds(),bb=[b.getSouth(),b.getWest(),b.getNorth(),b.getEast()].map(x=>x.toFixed(4)).join(',');
+ info.textContent='Suche Restaurants und Cafés …';
+ const q=`[out:json][timeout:20];nwr["amenity"~"^(restaurant|cafe|biergarten|ice_cream)$"]["name"](${bb});out center 150;`;
+ try{const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}});
+  const d=await r.json();if(essGrp)essGrp.remove();essGrp=L.layerGroup().addTo(m);
+  d.elements.forEach(e=>{const lat=e.lat??e.center?.lat,lon=e.lon??e.center?.lon;if(lat==null)return;const t=e.tags||{};
+   const k=(t.cuisine||'').split(';').map(x=>kueche[x.trim()]).filter(Boolean).join(', ');
+   const txt=['<b>'+esc(t.name)+'</b>',esc(art[t.amenity]||'')+(k?' · '+esc(k):''),t.opening_hours?'Geöffnet: '+esc(t.opening_hours):'',t.outdoor_seating==='yes'?'Mit Außenplätzen':'',t.phone?'Tel. '+esc(t.phone):''].filter(Boolean).join('<br>');
+   L.circleMarker([lat,lon],{radius:8,color:'#fff',weight:2,fillColor:'#ff8a00',fillOpacity:1}).bindPopup(txt).addTo(essGrp)});
+  info.textContent=d.elements.length?d.elements.length+' Restaurants und Cafés gefunden. Tipp drauf für Infos.':'Hier ist nichts eingetragen. Zoom etwas raus und such nochmal.';
+ }catch(e){info.textContent='Konnte gerade keine Restaurants laden. Später nochmal versuchen.'}}
+$('essbtn').addEventListener('click',essen);
+$('essnah').addEventListener('click',()=>{zeige([],'Essen in der Nähe');$('ladeinfo').textContent='Suche deinen Standort …';
+ navigator.geolocation?.getCurrentPosition(p=>{zeigeHier(p.coords);karte()?.setView([p.coords.latitude,p.coords.longitude],15);setTimeout(essen,300)},
+ ()=>{$('ladeinfo').textContent='Standort nicht gefunden. Schieb die Karte selbst hin und tipp auf „Restaurants & Cafés hier“.'},{enableHighAccuracy:false,timeout:15000,maximumAge:60000})});
+let sehGrp=null;
+const sArt={attraction:'Sehenswürdigkeit',viewpoint:'Aussichtspunkt',museum:'Museum',castle:'Burg / Schloss',monument:'Denkmal',ruins:'Ruine',memorial:'Gedenkstätte',zoo:'Zoo',theme_park:'Freizeitpark',gallery:'Galerie',church:'Kirche'};
+async function sehen(){const m=karte();if(!m)return;const info=$('ladeinfo');
+ if(m.getZoom()<12){info.textContent='Bitte etwas näher reinzoomen, dann suche ich Sehenswürdigkeiten.';return}
+ const b=m.getBounds(),bb=[b.getSouth(),b.getWest(),b.getNorth(),b.getEast()].map(x=>x.toFixed(4)).join(',');
+ info.textContent='Suche Sehenswürdigkeiten …';
+ const q=`[out:json][timeout:20];(nwr["tourism"~"^(attraction|viewpoint|museum|zoo|theme_park|gallery)$"](${bb});nwr["historic"~"^(castle|monument|ruins)$"]["name"](${bb}););out center 150;`;
+ try{const r=await fetch('https://overpass-api.de/api/interpreter',{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}});
+  const d=await r.json();if(sehGrp)sehGrp.remove();sehGrp=L.layerGroup().addTo(m);
+  d.elements.forEach(e=>{const lat=e.lat??e.center?.lat,lon=e.lon??e.center?.lon;if(lat==null)return;const t=e.tags||{};
+   const a=sArt[t.tourism]||sArt[t.historic]||'Sehenswürdigkeit';
+   const txt=['<b>'+esc(t.name||a)+'</b>',esc(a),t.opening_hours?'Geöffnet: '+esc(t.opening_hours):'',t.fee==='no'?'Eintritt frei':''].filter(Boolean).join('<br>');
+   L.circleMarker([lat,lon],{radius:8,color:'#fff',weight:2,fillColor:'#7c3aed',fillOpacity:1}).bindPopup(txt).addTo(sehGrp)});
+  info.textContent=d.elements.length?d.elements.length+' Sehenswürdigkeiten gefunden. Tipp drauf für Infos.':'Hier ist nichts eingetragen. Zoom etwas raus und such nochmal.';
+ }catch(e){info.textContent='Konnte gerade keine Sehenswürdigkeiten laden. Später nochmal versuchen.'}}
+$('sehbtn').addEventListener('click',sehen);
+$('sehnah').addEventListener('click',()=>{zeige([],'Sehenswertes in der Nähe');$('ladeinfo').textContent='Suche deinen Standort …';
+ navigator.geolocation?.getCurrentPosition(p=>{zeigeHier(p.coords);karte()?.setView([p.coords.latitude,p.coords.longitude],13);setTimeout(sehen,300)},
+ ()=>{$('ladeinfo').textContent='Standort nicht gefunden. Schieb die Karte selbst hin und tipp auf „Sehenswürdigkeiten hier“.'},{enableHighAccuracy:false,timeout:15000,maximumAge:60000})});
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
 draw();
 }
